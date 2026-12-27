@@ -1,0 +1,617 @@
+name: Build Apps
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apps
+  cancel-in-progress: true
+
+jobs:
+  config:
+    name: Read settings
+    runs-on: ubuntu-latest
+    outputs:
+      app_name: ${{ steps.cfg.outputs.app_name }}
+      file_name: ${{ steps.cfg.outputs.file_name }}
+      app_id: ${{ steps.cfg.outputs.app_id }}
+      web_url: ${{ steps.cfg.outputs.web_url }}
+      site_dir: ${{ steps.cfg.outputs.site_dir }}
+      build_apk: ${{ steps.cfg.outputs.build_apk }}
+      build_exe: ${{ steps.cfg.outputs.build_exe }}
+      icon: ${{ steps.cfg.outputs.icon }}
+      version: ${{ steps.cfg.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: cfg
+        run: |
+          set -euo pipefail
+          APP_NAME=$(jq -r '.app_name' app.config.json)
+          FILE_NAME=$(printf '%s' "$APP_NAME" | sed -E 's/[^A-Za-z0-9]+/-/g; s/^-+//; s/-+$//')
+          [ -n "$FILE_NAME" ] || FILE_NAME=App
+          ICON=$(jq -r '.icon // ""' app.config.json)
+          [ -n "$ICON" ] && [ -f "$ICON" ] || ICON=""
+          VP=$(jq -r '.version_prefix // "1.0"' app.config.json)
+          printf '%s' "$VP" | grep -Eq '^[0-9]+\.[0-9]+$' || VP=1.0
+          {
+            echo "app_name=$APP_NAME"
+            echo "file_name=$FILE_NAME"
+            echo "app_id=$(jq -r '.app_id' app.config.json)"
+            echo "web_url=$(jq -r '.web_url // ""' app.config.json)"
+            echo "site_dir=$(jq -r '.site_dir // "."' app.config.json)"
+            echo "build_apk=$(jq -r 'if .build_apk == false then "false" else "true" end' app.config.json)"
+            echo "build_exe=$(jq -r 'if .build_exe == false then "false" else "true" end' app.config.json)"
+            echo "icon=$ICON"
+            echo "version=${VP}.${GITHUB_RUN_NUMBER}"
+          } >> "$GITHUB_OUTPUT"
+
+  icon:
+    name: Prepare icon
+    needs: config
+    runs-on: ubuntu-latest
+    env:
+      APP_NAME: ${{ needs.config.outputs.app_name }}
+      ICON: ${{ needs.config.outputs.icon }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - run: python -m pip install --quiet pillow
+      - name: Build icon set
+        run: |
+          mkdir -p out
+          python - <<'PY'
+          import json, os, re
+          from PIL import Image, ImageDraw, ImageFont
+          S = 1024
+          cfg = json.load(open("app.config.json"))
+          path = os.environ.get("ICON", "")
+          if path and os.path.isfile(path):
+              img = Image.open(path).convert("RGBA")
+              w, h = img.size
+              m = min(w, h)
+              img = img.crop(((w - m) // 2, (h - m) // 2, (w - m) // 2 + m, (h - m) // 2 + m)).resize((S, S), Image.LANCZOS)
+          else:
+              name = (os.environ.get("APP_NAME") or "A").strip() or "A"
+              img = Image.new("RGBA", (S, S), (124, 79, 214, 255))
+              d = ImageDraw.Draw(img)
+              try:
+                  font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 620)
+              except Exception:
+                  font = ImageFont.load_default(size=620)
+              d.text((S / 2, S / 2), name[0].upper(), fill=(255, 255, 255, 255), font=font, anchor="mm")
+          img.save("out/icon.png")
+          # Android adaptive icon: shrink into the safe zone over a matching background colour
+          bg = img.getpixel((6, 6))
+          if bg[3] < 255:
+              bg = (255, 255, 255, 255)
+          Image.new("RGBA", (S, S), bg).save("out/icon-background.png")
+          inner = int(S * 0.62)
+          fg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+          fg.paste(img.resize((inner, inner), Image.LANCZOS), ((S - inner) // 2, (S - inner) // 2))
+          fg.save("out/icon-foreground.png")
+          img.save("out/icon-only.png")
+          # Splash screen: icon centred on the chosen colour (replaces the default Capacitor logo)
+          sc = cfg.get("splash_color") or ""
+          if re.fullmatch(r"#[0-9a-fA-F]{6}", sc):
+              sbg = tuple(int(sc[i:i + 2], 16) for i in (1, 3, 5)) + (255,)
+          else:
+              sbg = bg
+          SP = 2732
+          splash = Image.new("RGBA", (SP, SP), sbg)
+          ic = int(SP * 0.26)
+          splash.paste(img.resize((ic, ic), Image.LANCZOS), ((SP - ic) // 2, (SP - ic) // 2))
+          splash.save("out/splash.png")
+          splash.save("out/splash-dark.png")
+          PY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: icon-set
+          path: out/*.png
+          if-no-files-found: error
+
+  build-apk:
+    name: Android APK
+    needs: [config, icon]
+    if: ${{ needs.config.outputs.build_apk == 'true' }}
+    runs-on: ubuntu-latest
+    env:
+      APP_NAME: ${{ needs.config.outputs.app_name }}
+      FILE_NAME: ${{ needs.config.outputs.file_name }}
+      APP_ID: ${{ needs.config.outputs.app_id }}
+      WEB_URL: ${{ needs.config.outputs.web_url }}
+      SITE_DIR: ${{ needs.config.outputs.site_dir }}
+      VERSION: ${{ needs.config.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/download-artifact@v8
+        with:
+          name: icon-set
+          path: icon-set
+      - name: Install Capacitor
+        run: |
+          mkdir -p work-apk/www work-apk/assets
+          cd work-apk
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund @capacitor/core@8 @capacitor/android@8 @capacitor/app@8
+          npm install --no-audit --no-fund -D @capacitor/cli@8 @capacitor/assets@3
+      - name: Prepare web content
+        run: |
+          if [ -n "$WEB_URL" ]; then
+            CODE=$(curl -sL -o /dev/null -w '%{http_code}' --max-time 30 "$WEB_URL" || true)
+            if [ "$CODE" = "404" ]; then echo "::error::Website URL returns 404. Publish the site first."; exit 1; fi
+          fi
+          ROOT="$GITHUB_WORKSPACE"
+          if [ -z "$WEB_URL" ] && [ -f "$ROOT/$SITE_DIR/package.json" ] && jq -e '.scripts.build' "$ROOT/$SITE_DIR/package.json" >/dev/null; then
+            cd "$ROOT/$SITE_DIR"
+            if [ -f package-lock.json ]; then npm ci; else npm install; fi
+            npm run build
+            OUT=""
+            for d in dist build out; do if [ -f "$d/index.html" ]; then OUT="$d"; break; fi; done
+            [ -n "$OUT" ] || { echo "No index.html in dist, build or out"; exit 1; }
+            SITE_DIR="$SITE_DIR/$OUT"
+            cd "$ROOT"
+          fi
+          if [ -n "$WEB_URL" ]; then
+            echo '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body></body></html>' > work-apk/www/index.html
+          elif [ "$SITE_DIR" = "." ]; then
+            tar -C "$ROOT" --exclude=./.git --exclude=./.github --exclude=./work-apk --exclude=./icon-set --exclude=./node_modules --exclude=./app.config.json -cf - . | tar -C work-apk/www -xf -
+          else
+            cp -r "$ROOT/$SITE_DIR/." work-apk/www/
+          fi
+      - name: Configure Capacitor and add Android
+        working-directory: work-apk
+        run: |
+          CFG="$GITHUB_WORKSPACE/app.config.json"
+          BG=$(jq -r '.splash_color // ""' "$CFG")
+          printf '%s' "$BG" | grep -Eq '^#[0-9a-fA-F]{6}$' || BG=""
+          jq -n --arg id "$APP_ID" --arg name "$APP_NAME" --arg url "$WEB_URL" --arg bg "$BG" '
+            {appId: $id, appName: $name, webDir: "www"}
+            + (if $bg == "" then {} else {backgroundColor: $bg} end)
+            + (if $url == "" then {} else
+                ($url | capture("^https?://(?<h>[^/]+)").h) as $h
+                | {server: {url: $url, cleartext: false, allowNavigation: [$h, ("*." + $h)]}}
+              end)' > capacitor.config.json
+          cat capacitor.config.json
+          npx cap add android
+          ORI=$(jq -r '.android_orientation // "auto"' "$CFG")
+          case "$ORI" in
+            portrait|landscape)
+              sed -i "0,/<activity/s//<activity android:screenOrientation=\"$ORI\"/" android/app/src/main/AndroidManifest.xml ;;
+          esac
+      - name: Enable downloads
+        working-directory: work-apk/android
+        run: |
+          F=$(find app/src/main/java -name MainActivity.java)
+          PKG=$(grep -m1 '^package ' "$F")
+          cat > "$F" <<JAVA
+          $PKG
+          import android.app.DownloadManager;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.webkit.CookieManager;
+          import android.webkit.URLUtil;
+          import android.widget.Toast;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+            @Override
+            public void onCreate(Bundle state) {
+              super.onCreate(state);
+              getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                  if (getBridge().getWebView().canGoBack()) getBridge().getWebView().goBack();
+                  else moveTaskToBack(true);
+                }
+              });
+              getBridge().getWebView().setDownloadListener((url, agent, disposition, mime, length) -> {
+                try {
+                  String name = URLUtil.guessFileName(url, disposition, mime);
+                  DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
+                  String cookie = CookieManager.getInstance().getCookie(url);
+                  if (cookie != null) r.addRequestHeader("Cookie", cookie);
+                  r.addRequestHeader("User-Agent", agent);
+                  r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                  r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+                  ((DownloadManager) getSystemService(DOWNLOAD_SERVICE)).enqueue(r);
+                  Toast.makeText(this, "Downloading " + name, Toast.LENGTH_SHORT).show();
+                } catch (Exception e) {
+                  Toast.makeText(this, "This download is not supported", Toast.LENGTH_LONG).show();
+                }
+              });
+            }
+          }
+          JAVA
+      - name: Check for sticker pack
+        id: stickers
+        run: |
+          HAS=false
+          if grep -rq "GitPilotStickers" work-apk/www; then HAS=true
+          elif [ -n "$WEB_URL" ] && curl -sL --max-time 60 "$WEB_URL" -o page.html && grep -q "GitPilotStickers" page.html; then HAS=true
+          fi
+          echo "has=$HAS" >> "$GITHUB_OUTPUT"
+      - name: Add WhatsApp sticker support
+        working-directory: work-apk/android
+        # only for sites that have the sticker pack
+        if: ${{ steps.stickers.outputs.has == 'true' }}
+        run: |
+          set -euo pipefail
+          F=$(find app/src/main/java -name MainActivity.java)
+          DIR=$(dirname "$F")
+          PKG=$(grep -m1 '^package ' "$F")
+          for N in StickerProvider StickerBridge; do echo "$PKG" > "$DIR/$N.java"; done
+          cat >> "$DIR/StickerProvider.java" <<'JAVA'
+          import android.content.ContentProvider;
+          import android.content.ContentValues;
+          import android.content.res.AssetFileDescriptor;
+          import android.database.Cursor;
+          import android.database.MatrixCursor;
+          import android.net.Uri;
+          import android.os.ParcelFileDescriptor;
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.FileNotFoundException;
+          import java.util.List;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          public class StickerProvider extends ContentProvider {
+            @Override public boolean onCreate() { return true; }
+
+            private File dir() { return new File(getContext().getFilesDir(), "stickers"); }
+
+            private JSONObject pack() {
+              try (FileInputStream in = new FileInputStream(new File(dir(), "pack.json"))) {
+                byte[] b = new byte[in.available()];
+                int n = 0;
+                while (n < b.length) { int r = in.read(b, n, b.length - n); if (r < 0) break; n += r; }
+                return new JSONObject(new String(b, "UTF-8"));
+              } catch (Exception e) { return null; }
+            }
+
+            @Override public Cursor query(Uri uri, String[] projection, String sel, String[] args, String sort) {
+              List<String> p = uri.getPathSegments();
+              JSONObject pack = pack();
+              if (!p.isEmpty() && p.get(0).equals("metadata")) {
+                MatrixCursor c = new MatrixCursor(new String[] { "sticker_pack_identifier", "sticker_pack_name",
+                  "sticker_pack_publisher", "sticker_pack_icon", "android_play_store_link", "ios_app_download_link",
+                  "sticker_pack_publisher_email", "sticker_pack_publisher_website", "sticker_pack_privacy_policy_website",
+                  "sticker_pack_license_agreement_website", "image_data_version", "whatsapp_will_not_cache_stickers",
+                  "animated_sticker_pack" });
+                if (pack != null) c.addRow(new Object[] { pack.optString("id"), pack.optString("name"), "GitPilot",
+                  "tray.png", "", "", "", "", "", "", pack.optString("version"), 0, 0 });
+                return c;
+              }
+              MatrixCursor c = new MatrixCursor(new String[] { "sticker_file_name", "sticker_emoji", "sticker_accessibility_text" });
+              JSONArray list = pack == null ? null : pack.optJSONArray("emojis");
+              for (int i = 0; list != null && i < list.length(); i++)
+                c.addRow(new Object[] { (i + 1) + ".webp", list.optString(i), "GitPilot pilot cat sticker " + (i + 1) });
+              return c;
+            }
+
+            @Override public AssetFileDescriptor openAssetFile(Uri uri, String mode) throws FileNotFoundException {
+              String name = uri.getLastPathSegment();
+              if (name == null || !name.matches("tray\\.png|[0-9]{1,2}\\.webp")) throw new FileNotFoundException();
+              return new AssetFileDescriptor(ParcelFileDescriptor.open(new File(dir(), name),
+                ParcelFileDescriptor.MODE_READ_ONLY), 0, AssetFileDescriptor.UNKNOWN_LENGTH);
+            }
+
+            @Override public String getType(Uri uri) {
+              String n = String.valueOf(uri.getLastPathSegment());
+              if (n.endsWith(".webp")) return "image/webp";
+              if (n.endsWith(".png")) return "image/png";
+              return "vnd.android.cursor.dir/vnd.stickers";
+            }
+            @Override public Uri insert(Uri u, ContentValues v) { return null; }
+            @Override public int delete(Uri u, String s, String[] a) { return 0; }
+            @Override public int update(Uri u, ContentValues v, String s, String[] a) { return 0; }
+          }
+          JAVA
+          cat >> "$DIR/StickerBridge.java" <<'JAVA'
+          import android.app.Activity;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+          import android.webkit.JavascriptInterface;
+          import android.widget.Toast;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          public class StickerBridge {
+            private final Activity app;
+            public StickerBridge(Activity app) { this.app = app; }
+
+            private void write(File f, byte[] data) throws Exception {
+              try (FileOutputStream out = new FileOutputStream(f)) { out.write(data); }
+            }
+
+            @JavascriptInterface public String add(String json) {
+              try {
+                JSONObject in = new JSONObject(json);
+                JSONArray list = in.getJSONArray("stickers");
+                if (list.length() < 3 || list.length() > 30) return "A pack needs 3 to 30 stickers.";
+                File dir = new File(app.getFilesDir(), "stickers");
+                dir.mkdirs();
+                JSONArray emojis = new JSONArray();
+                for (int i = 0; i < list.length(); i++) {
+                  JSONObject s = list.getJSONObject(i);
+                  write(new File(dir, (i + 1) + ".webp"), Base64.decode(s.getString("data"), Base64.DEFAULT));
+                  emojis.put(s.getString("emoji"));
+                }
+                write(new File(dir, "tray.png"), Base64.decode(in.getString("tray"), Base64.DEFAULT));
+                JSONObject pack = new JSONObject();
+                pack.put("id", "gitpilot_cats");
+                pack.put("name", "GitPilot Cats");
+                pack.put("version", "1");
+                pack.put("emojis", emojis);
+                write(new File(dir, "pack.json"), pack.toString().getBytes("UTF-8"));
+                app.runOnUiThread(() -> {
+                  try {
+                    Intent i = new Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK");
+                    i.putExtra("sticker_pack_id", "gitpilot_cats");
+                    i.putExtra("sticker_pack_authority", app.getPackageName() + ".stickercontentprovider");
+                    i.putExtra("sticker_pack_name", "GitPilot Cats");
+                    app.startActivityForResult(i, 200);
+                  } catch (Exception e) {
+                    Toast.makeText(app, "WhatsApp is not installed or is too old", Toast.LENGTH_LONG).show();
+                  }
+                });
+                return "";
+              } catch (Exception e) { return String.valueOf(e.getMessage()); }
+            }
+
+            @JavascriptInterface public String saveFile(String name, String base64) {
+              try {
+                name = name.replaceAll("[^A-Za-z0-9._ -]", "_");
+                if (name.isEmpty() || name.startsWith(".")) name = "download" + name;
+                byte[] data = Base64.decode(base64, Base64.DEFAULT);
+                if (Build.VERSION.SDK_INT >= 29) {
+                  ContentValues v = new ContentValues();
+                  v.put("_display_name", name);
+                  v.put("relative_path", Environment.DIRECTORY_DOWNLOADS + "/GitPilot");
+                  Uri u = app.getContentResolver().insert(MediaStore.Files.getContentUri("external"), v);
+                  try (OutputStream out = app.getContentResolver().openOutputStream(u)) { out.write(data); }
+                  toast("Saved to Downloads/GitPilot");
+                } else {
+                  write(new File(app.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), name), data);
+                  toast("Saved in the app folder");
+                }
+                return "";
+              } catch (Exception e) { toast("Could not save the file"); return String.valueOf(e.getMessage()); }
+            }
+
+            private void toast(String text) {
+              app.runOnUiThread(() -> Toast.makeText(app, text, Toast.LENGTH_LONG).show());
+            }
+
+            @JavascriptInterface public String save(String name, String base64) {
+              try {
+                if (!name.matches("[A-Za-z0-9_-]+\\.png")) return "Bad file name.";
+                byte[] data = Base64.decode(base64, Base64.DEFAULT);
+                if (Build.VERSION.SDK_INT >= 29) {
+                  ContentValues v = new ContentValues();
+                  v.put("_display_name", name);
+                  v.put("mime_type", "image/png");
+                  v.put("relative_path", Environment.DIRECTORY_PICTURES + "/GitPilot");
+                  Uri u = app.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+                  try (OutputStream out = app.getContentResolver().openOutputStream(u)) { out.write(data); }
+                } else {
+                  write(new File(app.getExternalFilesDir(Environment.DIRECTORY_PICTURES), name), data);
+                return "Saved in the app folder.";
+                }
+                return "";
+              } catch (Exception e) { return String.valueOf(e.getMessage()); }
+            }
+          }
+          JAVA
+          python3 - "$F" <<'PY'
+          import sys
+          def edit(path, old, new):
+              text = open(path).read()
+              assert old in text, path + ": " + old
+              open(path, "w").write(text.replace(old, new, 1))
+          main = sys.argv[1]
+          edit(main, "super.onCreate(state);", "super.onCreate(state);\n    getBridge().getWebView().addJavascriptInterface(new StickerBridge(this), \"GitPilotStickers\");")
+          edit(main, "  @Override", """  @Override
+            protected void onActivityResult(int code, int result, android.content.Intent data) {
+              super.onActivityResult(code, result, data);
+              if (code == 200 && data != null && data.getStringExtra("validation_error") != null)
+                Toast.makeText(this, data.getStringExtra("validation_error"), Toast.LENGTH_LONG).show();
+            }
+
+            @Override""")
+          m = "app/src/main/AndroidManifest.xml"
+          edit(m, "</application>", """    <provider android:name=".StickerProvider" android:authorities="${applicationId}.stickercontentprovider" android:enabled="true" android:exported="true" android:readPermission="com.whatsapp.sticker.READ" />
+              </application>""")
+          edit(m, "</manifest>", """    <queries>
+                  <package android:name="com.whatsapp" />
+                  <package android:name="com.whatsapp.w4b" />
+              </queries>
+          </manifest>""")
+          PY
+      - name: Apply icon and version
+        working-directory: work-apk
+        run: |
+          cp ../icon-set/*.png assets/
+          npx capacitor-assets generate --android
+          sed -i -E "s/versionCode [0-9]+/versionCode ${GITHUB_RUN_NUMBER}/; s/versionName \"[^\"]*\"/versionName \"${VERSION}\"/" android/app/build.gradle
+          npx cap sync android
+      - name: Build APK
+        working-directory: work-apk/android
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p ../dist
+          if [ -z "$KS_B64" ] && [ "${{ github.event.repository.private }}" = "true" ]; then
+            KS="$GITHUB_WORKSPACE/.github/app-debug.keystore"
+            if [ ! -f "$KS" ]; then
+              keytool -genkeypair -keystore "$KS" -storetype PKCS12 -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+              (cd "$GITHUB_WORKSPACE" && git config user.name github-actions && git config user.email github-actions@github.com && git add -f .github/app-debug.keystore && git commit -m "Add app signing key [skip ci]" && git push origin "HEAD:$GITHUB_REF_NAME") || echo "::warning::Signing key was not saved"
+            fi
+            export ANDROID_USER_HOME="$HOME/.android"
+            mkdir -p "$ANDROID_USER_HOME"
+            cp "$KS" "$ANDROID_USER_HOME/debug.keystore"
+          fi
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > app/release.keystore
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$PWD/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$KS_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            cp app/build/outputs/apk/release/*.apk "../dist/${FILE_NAME}.apk"
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/*.apk "../dist/${FILE_NAME}.apk"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-apk
+          path: work-apk/dist/*.apk
+          if-no-files-found: error
+
+  build-exe:
+    name: Windows installer
+    needs: [config, icon]
+    if: ${{ needs.config.outputs.build_exe == 'true' }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      APP_NAME: ${{ needs.config.outputs.app_name }}
+      FILE_NAME: ${{ needs.config.outputs.file_name }}
+      APP_ID: ${{ needs.config.outputs.app_id }}
+      WEB_URL: ${{ needs.config.outputs.web_url }}
+      SITE_DIR: ${{ needs.config.outputs.site_dir }}
+      VERSION: ${{ needs.config.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v8
+        with:
+          name: icon-set
+          path: icon-set
+      - name: Install Tauri CLI
+        run: npm install -g @tauri-apps/cli@2
+      - name: Prepare web content
+        run: |
+          ROOT="$GITHUB_WORKSPACE"
+          mkdir -p work-exe/www work-exe/src-tauri/src
+          if [ -z "$WEB_URL" ] && [ -f "$ROOT/$SITE_DIR/package.json" ] && jq -e '.scripts.build' "$ROOT/$SITE_DIR/package.json" >/dev/null; then
+            cd "$ROOT/$SITE_DIR"
+            if [ -f package-lock.json ]; then npm ci; else npm install; fi
+            npm run build
+            OUT=""
+            for d in dist build out; do if [ -f "$d/index.html" ]; then OUT="$d"; break; fi; done
+            [ -n "$OUT" ] || { echo "No index.html in dist, build or out"; exit 1; }
+            SITE_DIR="$SITE_DIR/$OUT"
+            cd "$ROOT"
+          fi
+          if [ -n "$WEB_URL" ]; then
+            echo '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body></body></html>' > work-exe/www/index.html
+          elif [ "$SITE_DIR" = "." ]; then
+            tar -C "$ROOT" --exclude=./.git --exclude=./.github --exclude=./work-exe --exclude=./icon-set --exclude=./node_modules --exclude=./app.config.json -cf - . | tar -C work-exe/www -xf -
+          else
+            cp -r "$ROOT/$SITE_DIR/." work-exe/www/
+          fi
+      - name: Write Tauri project
+        working-directory: work-exe/src-tauri
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const e = process.env;
+            const cfg = JSON.parse(fs.readFileSync(path.join(e.GITHUB_WORKSPACE, "app.config.json"), "utf8"));
+            const dim = (v, d) => (Number.isFinite(+v) && +v >= 300 ? Math.round(+v) : d);
+            const conf = {
+              "$schema": "https://schema.tauri.app/config/2",
+              productName: e.APP_NAME,
+              version: e.VERSION,
+              identifier: e.APP_ID,
+              build: { frontendDist: "../www" },
+              app: {
+                windows: [{ title: e.APP_NAME, url: e.WEB_URL || "index.html", width: dim(cfg.exe_width, 1200), height: dim(cfg.exe_height, 800), maximized: false, resizable: cfg.exe_resizable !== false }],
+                security: { csp: null }
+              },
+              bundle: { active: true, targets: ["nsis"], icon: ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"] }
+            };
+            fs.writeFileSync("tauri.conf.json", JSON.stringify(conf, null, 2));
+          '
+          printf '[package]\nname = "app"\nversion = "%s"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2" }\n\n[dependencies]\ntauri = { version = "2" }\n' "$VERSION" > Cargo.toml
+          printf 'fn main() { tauri_build::build() }\n' > build.rs
+          printf '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]\n\nfn main() {\n    tauri::Builder::default()\n        .run(tauri::generate_context!())\n        .expect("error while running tauri application");\n}\n' > src/main.rs
+          if [ "$(jq -r '.exe_maximized != false' "$GITHUB_WORKSPACE/app.config.json")" = "true" ]; then
+            sed -i 's/tauri::Builder::default()/&\n        .setup(|app| { use tauri::Manager; if let Some(w) = app.get_webview_window("main") { std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(300)); let _ = w.maximize(); }); } Ok(()) })/' src/main.rs
+          fi
+          tauri icon "$GITHUB_WORKSPACE/icon-set/icon.png"
+      - name: Build installer
+        working-directory: work-exe/src-tauri
+        run: |
+          tauri build --bundles nsis
+          mkdir -p ../dist
+          cp target/release/bundle/nsis/*.exe "../dist/${FILE_NAME}-Setup.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-exe
+          path: work-exe/dist/*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [config, build-apk, build-exe]
+    if: ${{ !cancelled() && needs.config.result == 'success' && !contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    env:
+      APP_NAME: ${{ needs.config.outputs.app_name }}
+      FILE_NAME: ${{ needs.config.outputs.file_name }}
+      VERSION: ${{ needs.config.outputs.version }}
+      BUILD_APK: ${{ needs.config.outputs.build_apk }}
+      BUILD_EXE: ${{ needs.config.outputs.build_exe }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: build-*
+          merge-multiple: true
+          path: dist
+      - name: Write release notes
+        run: |
+          {
+            echo "### Downloads"
+            [ "$BUILD_APK" = "true" ] && echo "- **Android:** \`${FILE_NAME}.apk\`"
+            [ "$BUILD_EXE" = "true" ] && echo "- **Windows:** \`${FILE_NAME}-Setup.exe\`"
+            echo
+            echo "Built automatically from the latest push to \`${GITHUB_REF_NAME}\`."
+          } > notes.md
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ needs.config.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ needs.config.outputs.app_name }} ${{ needs.config.outputs.version }}
+          body_path: notes.md
+          files: dist/*
+          make_latest: true
+          fail_on_unmatched_files: true

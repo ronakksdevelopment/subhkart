@@ -1254,11 +1254,79 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .cart-item{animation:none}
 </style>
 <style id="map-fix">
-/* Leaflet layers use z-index 200-1000, so lift our controls above them */
-#mapCanvas{isolation:isolate}
-#mapCanvas .map-pin{z-index:1100;line-height:1}
-#mapCanvas .map-pin i{display:block;color:#E5533D;font-size:2.6rem}
-#mapCanvas .map-locate-btn{z-index:1100;width:52px;height:52px;border:2px solid #F2C344;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#geoPermBackdrop{z-index:450!important}
+#geoPermSheet{z-index:451!important}
+.toast{z-index:500!important}
+#mapWrap{position:relative;flex:1 1 0;min-height:200px}
+#mapWrap #mapCanvas{position:absolute!important;inset:0;z-index:0;isolation:isolate}
+#mapWrap .map-pin{position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);z-index:10;pointer-events:none;line-height:0}
+#mapWrap .map-locate-btn{position:absolute;right:12px;bottom:24px;z-index:10;display:flex;align-items:center;gap:6px;width:auto;height:46px;padding:0 16px;border-radius:23px;background:#21272F;color:#F2C344;border:2px solid #F2C344;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#mapWrap .map-locate-btn.locating svg{animation:spin 1s linear infinite}
+</style>
+<style id="final-polish">
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #21272F;outline-offset:2px}
+button:active{transform:scale(.97)}
+#mapWrap .map-locate-btn:active{background:#000}
+::selection{background:#F2C344;color:#21272F}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<style id="map-theme">
+#mapPicker{background:#FFFBF0}
+#mapPicker .map-picker-top{background:#21272F;gap:10px;padding-bottom:18px;position:relative;z-index:20}
+#mapPicker .map-picker-top::after{content:"";position:absolute;left:0;right:0;top:100%;height:11px;background:radial-gradient(circle at 11px 0,#F2C344 10.5px,transparent 11px) 0 0/22px 11px repeat-x;pointer-events:none}
+#mapPicker .map-picker-top .icon-btn{width:44px;height:44px;border-radius:14px;background:#F2C344;color:#21272F;border:0}
+#mapPicker .map-picker-top input{min-width:0;height:44px;border:0;border-radius:14px;background:#FFFBF0;color:#21272F}
+#mapPicker #mapWrap .map-locate-btn{width:52px;height:52px;padding:0;justify-content:center;border-radius:16px;bottom:40px;right:14px}
+#mapPicker .leaflet-control-zoom{margin:22px 0 0 14px;border:0;box-shadow:0 3px 10px rgba(33,39,47,.25);border-radius:12px;overflow:hidden}
+#mapPicker .leaflet-control-zoom a{width:40px;height:40px;line-height:40px;background:#FFFBF0;color:#21272F}
+#mapPicker .map-picker-bottom{position:relative;z-index:20;margin-top:-18px;border-radius:26px 26px 0 0;padding-top:18px;background:#fff}
+#mapPicker #mapAddressPreview{background:#FFF3D1;border-left:4px solid #F2C344;border-radius:12px;padding:12px;color:#21272F;font-weight:600}
+#mapPicker .map-coords-row input{height:44px;border:1px solid #EADFBE;border-radius:12px}
+#mapPicker .map-coords-row .icon-btn{width:44px;height:44px;border-radius:12px;background:#21272F;color:#F2C344}
+#mapPicker .leaflet-bottom{bottom:18px}
+#mapPicker #mapConfirmBtn{height:52px;border-radius:16px}
+</style>
+<style id="premium">
+.subbar{position:sticky;top:0;z-index:30;background:#21272F;border:0;padding-bottom:16px}
+.subbar::after{content:"";position:absolute;left:0;right:0;top:100%;height:11px;background:radial-gradient(circle at 11px 0,#F2C344 10.5px,transparent 11px) 0 0/22px 11px repeat-x;pointer-events:none}
+.subbar h2{color:#FFFBF0}
+.subbar .icon-btn{background:#F2C344;color:#21272F;border:0;border-radius:14px}
+.subbar .icon-btn.danger{background:#E5533D;color:#fff}
+.subbar .search-input-wrap{background:#FFFBF0;border:0;border-radius:14px}
+.subbar+*{margin-top:12px}
+.success-icon{box-shadow:0 0 0 12px #FFF3D1}
+.success-body h2{color:#21272F}
+.toast{background:#21272F!important;color:#F2C344!important}
+</style>
+<style id="ui-system">
+:root{--ctl:48px;--ctl-r:14px;--ease:cubic-bezier(.22,1,.36,1)}
+.ui-ico{width:22px;height:22px}
+.icon-btn,#mapPicker .map-picker-top .icon-btn,#mapPicker .map-coords-row .icon-btn,#mapPicker #mapWrap .map-locate-btn{width:var(--ctl);height:var(--ctl);flex:0 0 var(--ctl);border-radius:var(--ctl-r);display:flex;align-items:center;justify-content:center;padding:0}
+#mapPicker .map-picker-top input,#mapPicker .map-coords-row input{height:var(--ctl);border-radius:var(--ctl-r)}
+#mapPicker #mapConfirmBtn,#mapPicker #mapAddressPreview{border-radius:var(--ctl-r)}
+#mapPicker .map-picker-bottom{padding-left:16px;padding-right:16px}
+.btn-primary,.auto-locate-btn,.use-location-btn{min-height:var(--ctl);border-radius:var(--ctl-r)}
+button,.btn-whatsapp-outline{transition:transform .18s var(--ease),background-color .18s,box-shadow .18s}
+button:active,.btn-whatsapp-outline:active{transform:scale(.95)}
+.screen.active{animation:screenIn .32s var(--ease)}
+@keyframes screenIn{from{opacity:0}to{opacity:1}}
+#mapWrap .map-pin{transition:transform .22s var(--ease)}
+#mapPicker.moving .map-pin{transform:translate(-50%,calc(-100% - 12px))}
+.topbar{background:#21272F;border:0}
+.topbar .topbar-loc,.topbar .topbar-loc *{color:#FFFBF0!important}
+.topbar .icon-btn{background:#F2C344;color:#21272F;border:0}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+<style id="bold-fill">
+.btn-primary,#mapPicker #mapConfirmBtn{background:#21272F;color:#F2C344;font-weight:800;font-size:1rem;border:0;min-height:52px}
+.add-btn{background:#21272F!important;color:#F2C344!important;font-weight:800;border:0!important;min-height:40px;min-width:68px;border-radius:12px}
+#screen-home .btn-primary,.hero button{background:#F2C344;color:#21272F}
+.auto-locate-btn,.use-location-btn{background:#F2C344;color:#21272F;border:0;font-weight:800}
+#openMapPickerBtn,#openMapPickerBtnCheckout{background:#21272F;color:#F2C344}
+h2,h3,.product-name,.product-price{font-weight:800}
+.chip.active{box-shadow:0 4px 10px rgba(33,39,47,.3)}
+.bottom-nav .nav-btn{font-weight:800}
+.nav-btn.active i{background:#21272F!important;color:#F2C344!important}
 </style>
 </head>
 <body>
@@ -1620,20 +1688,21 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 <!-- ===================== FULLSCREEN MAP PICKER ===================== -->
 <div class="map-picker" id="mapPicker">
   <div class="map-picker-top">
-    <button class="icon-btn" id="mapPickerClose"><i class="fa-solid fa-arrow-left"></i></button>
+    <button class="icon-btn" id="mapPickerClose"><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></button>
     <input type="text" id="mapSearchInput" placeholder="Search area, landmark...">
-    <button class="icon-btn" id="mapSearchBtn"><i class="fa-solid fa-magnifying-glass"></i></button>
+    <button class="icon-btn" id="mapSearchBtn"><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></button>
   </div>
-  <div id="mapCanvas">
-    <div class="map-pin"><i class="fa-solid fa-location-dot"></i></div>
-    <button class="map-locate-btn" id="mapLocateBtn"><i class="fa-solid fa-location-crosshairs"></i></button>
+  <div id="mapWrap">
+    <div id="mapCanvas"></div>
+    <div class="map-pin" aria-hidden="true"><svg width="40" height="52" viewBox="0 0 24 32"><path d="M12 1C5.9 1 1 5.900 1 12c0 8 11 19 11 19s11-11 11-19C23 5.900 18.100 1 12 1z" fill="#E5533D" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="12" r="4" fill="#fff"/></svg></div>
+    <button type="button" class="map-locate-btn" id="mapLocateBtn" aria-label="Get my location"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.500" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg></button>
   </div>
   <div class="map-picker-bottom">
     <p id="mapAddressPreview">Move the map to set your delivery pin</p>
     <div class="map-coords-row">
       <input type="text" id="mapLatInput" placeholder="Latitude">
       <input type="text" id="mapLngInput" placeholder="Longitude">
-      <button class="icon-btn" id="mapCoordsGo"><i class="fa-solid fa-arrow-right"></i></button>
+      <button class="icon-btn" id="mapCoordsGo"><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
     </div>
     <button class="btn-primary" id="mapConfirmBtn" style="display:block;width:100%;">Confirm This Location</button>
   </div>
@@ -2801,7 +2870,9 @@ const OFFERS = [
         mapLatInput.value = pinLat.toFixed(6);
         mapLngInput.value = pinLng.toFixed(6);
       });
+      map.on("movestart", () => mapPicker.classList.add("moving"));
       map.on("moveend", () => {
+        mapPicker.classList.remove("moving");
         clearTimeout(moveTimer);
         moveTimer = setTimeout(async () => {
           mapAddressPreview.textContent = "Locating address...";

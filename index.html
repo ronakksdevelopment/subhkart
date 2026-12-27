@@ -1253,6 +1253,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .app{overscroll-behavior:contain;scroll-behavior:auto}
 .cart-item{animation:none}
 </style>
+<style id="map-fix">
+/* Leaflet layers use z-index 200-1000, so lift our controls above them */
+#mapCanvas{isolation:isolate}
+#mapCanvas .map-pin{z-index:1100;line-height:1}
+#mapCanvas .map-pin i{display:block;color:#E5533D;font-size:2.6rem}
+#mapCanvas .map-locate-btn{z-index:1100;width:52px;height:52px;border:2px solid #F2C344;box-shadow:0 2px 8px rgba(0,0,0,.3)}
+</style>
 </head>
 <body>
 

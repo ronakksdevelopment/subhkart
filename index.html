@@ -20,7 +20,7 @@
 <!-- Fonts -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
 <!-- Font Awesome -->
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css">
@@ -49,8 +49,8 @@
   --danger: #f87554;
   --shadow-brown: rgba(37, 43, 50, 0.18);
 
-  --font-display: "Kalam", cursive;
-  --font-body: "Kalam", cursive;
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, Roboto, sans-serif;
+  --font-body: "Plus Jakarta Sans", system-ui, -apple-system, Roboto, sans-serif;
 
   --radius-lg: 24px;
   --radius-md: 16px;
@@ -1111,7 +1111,7 @@ html:has(.sheet.open){overflow:hidden}
 *{scrollbar-width:none;-ms-overflow-style:none;}
 *::-webkit-scrollbar{width:0;height:0;display:none;}
 /* bold doodle font everywhere */
-*:not([class*="fa-"]),*:not([class*="fa-"])::before,*:not([class*="fa-"])::after,::placeholder{font-family:'Kalam',cursive!important;font-weight:700!important;font-style:normal!important}
+*:not([class*="fa-"]),*:not([class*="fa-"])::before,*:not([class*="fa-"])::after,::placeholder{font-family:"Plus Jakarta Sans", system-ui, -apple-system, Roboto, sans-serif!important;font-weight:700!important;font-style:normal!important}
 *{-webkit-tap-highlight-color:transparent!important;-webkit-touch-callout:none;outline:none!important}
 button,a,input,textarea,select,[role="button"]{-webkit-tap-highlight-color:transparent!important;-webkit-appearance:none;appearance:none;outline:none!important}
 button:focus,a:focus,input:focus,textarea:focus,select:focus{outline:none!important;box-shadow:none!important}
@@ -1328,6 +1328,12 @@ h2,h3,.product-name,.product-price{font-weight:800}
 .bottom-nav .nav-btn{font-weight:800}
 .nav-btn.active i{background:#21272F!important;color:#F2C344!important}
 </style>
+<style id="bold-icons">
+.fa-solid,.fa-brands,.fa-regular{-webkit-text-stroke:0}
+.fa-regular{font-weight:900}
+.ui-ico{stroke-width:2.5}
+#mapLocateBtn svg{stroke-width:2.5}
+</style>
 </head>
 <body>
 
@@ -1359,7 +1365,7 @@ h2,h3,.product-name,.product-price{font-weight:800}
           <span class="loc-value" id="currentLocation">Set your location <i class="fa-solid fa-chevron-down"></i></span>
         </div>
       </div>
-      <button class="icon-btn" id="openContact" aria-label="Support"><i class="fa-solid fa-headset"></i></button>
+      <button class="icon-btn" id="openContact" aria-label="Support"><svg class="ui-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" aria-hidden="true"><path d="M4 15v-3a8 8 0 0 1 16 0v3"/><path d="M4 14h3v6H5a1 1 0 0 1-1-1zM20 14h-3v6h2a1 1 0 0 0 1-1z" fill="currentColor"/></svg></button>
     </header>
 
     <section class="hero">

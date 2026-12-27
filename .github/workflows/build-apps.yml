@@ -86,15 +86,17 @@ jobs:
                   font = ImageFont.load_default(size=620)
               d.text((S / 2, S / 2), name[0].upper(), fill=(255, 255, 255, 255), font=font, anchor="mm")
           img.save("out/icon.png")
-          # Android adaptive icon: shrink into the safe zone over a matching background colour
-          bg = img.getpixel((6, 6))
-          if bg[3] < 255:
-              bg = (255, 255, 255, 255)
+          # Full-bleed icon: trim empty padding, fill corners with the icon's own edge colour
+          box = img.getchannel("A").getbbox()
+          if box and box != (0, 0, S, S):
+              c = img.crop(box)
+              m = max(c.size)
+              sq = Image.new("RGBA", (m, m), (0, 0, 0, 0))
+              sq.paste(c, ((m - c.width) // 2, (m - c.height) // 2))
+              img = sq.resize((S, S), Image.LANCZOS)
+          bg = next((p for p in (img.getpixel((i, i)) for i in range(S // 2)) if p[3] == 255), (21, 18, 26, 255))
           Image.new("RGBA", (S, S), bg).save("out/icon-background.png")
-          inner = int(S * 0.62)
-          fg = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-          fg.paste(img.resize((inner, inner), Image.LANCZOS), ((S - inner) // 2, (S - inner) // 2))
-          fg.save("out/icon-foreground.png")
+          img.save("out/icon-foreground.png")
           img.save("out/icon-only.png")
           # Splash screen: icon centred on the chosen colour (replaces the default Capacitor logo)
           sc = cfg.get("splash_color") or ""
@@ -452,6 +454,9 @@ jobs:
         run: |
           cp ../icon-set/*.png assets/
           npx capacitor-assets generate --android
+          for f in android/app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml; do
+            printf '%s' '<?xml version="1.0" encoding="utf-8"?><adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@mipmap/ic_launcher_background"/><foreground><inset android:drawable="@mipmap/ic_launcher_foreground" android:inset="16.7%"/></foreground></adaptive-icon>' > "$f"
+          done
           sed -i -E "s/versionCode [0-9]+/versionCode ${GITHUB_RUN_NUMBER}/; s/versionName \"[^\"]*\"/versionName \"${VERSION}\"/" android/app/build.gradle
           npx cap sync android
       - name: Build APK

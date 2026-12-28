@@ -29,6 +29,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: cfg
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           APP_NAME=$(jq -r '.app_name' app.config.json)
@@ -36,8 +38,11 @@ jobs:
           [ -n "$FILE_NAME" ] || FILE_NAME=App
           ICON=$(jq -r '.icon // ""' app.config.json)
           [ -n "$ICON" ] && [ -f "$ICON" ] || ICON=""
-          VP=$(jq -r '.version_prefix // "1.0"' app.config.json)
-          printf '%s' "$VP" | grep -Eq '^[0-9]+\.[0-9]+$' || VP=1.0
+          # 0.0.1 ... 0.0.9, 0.1.0 ... 0.9.9, 1.0.0: one step after the highest published release
+          TAGS=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          LAST=$(printf '%s\n' "$TAGS" | sed -nE 's/^v([0-9]+)\.([0-9])\.([0-9])$/\1\2\3/p' | sort -n | tail -n 1)
+          N=$((10#${LAST:-0} + 1))
+          [ "$N" -le 999 ] || N=999
           {
             echo "app_name=$APP_NAME"
             echo "file_name=$FILE_NAME"
@@ -47,7 +52,7 @@ jobs:
             echo "build_apk=$(jq -r 'if .build_apk == false then "false" else "true" end' app.config.json)"
             echo "build_exe=$(jq -r 'if .build_exe == false then "false" else "true" end' app.config.json)"
             echo "icon=$ICON"
-            echo "version=${VP}.${GITHUB_RUN_NUMBER}"
+            echo "version=$((N / 100)).$((N / 10 % 10)).$((N % 10))"
           } >> "$GITHUB_OUTPUT"
 
   icon:
@@ -214,8 +219,10 @@ jobs:
           public class MainActivity extends BridgeActivity {
             @Override
             public void onCreate(Bundle state) {
-              androidx.core.splashscreen.SplashScreen.installSplashScreen(this);
+              final androidx.core.splashscreen.SplashScreen splash = androidx.core.splashscreen.SplashScreen.installSplashScreen(this);
               super.onCreate(state);
+              final long start = System.currentTimeMillis();
+              splash.setKeepOnScreenCondition(() -> getBridge().getWebView().getProgress() < 100 && System.currentTimeMillis() - start < 10000);
               getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
                 @Override
                 public void handleOnBackPressed() {
@@ -223,21 +230,15 @@ jobs:
                   else moveTaskToBack(true);
                 }
               });
-              final android.widget.ImageView cover = new android.widget.ImageView(this);
-              cover.setBackgroundResource(R.color.gp_splash);
-              cover.setImageResource(R.drawable.gp_splash_icon);
-              cover.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
-              addContentView(cover, new android.view.ViewGroup.LayoutParams(-1, -1));
-              final long start = System.currentTimeMillis();
-              cover.postDelayed(new Runnable() {
-                public void run() {
-                  if (getBridge().getWebView().getProgress() < 100 && System.currentTimeMillis() - start < 10000) cover.postDelayed(this, 150);
-                  else ((android.view.ViewGroup) cover.getParent()).removeView(cover);
-                }
-              }, 700);
               try {
                 String[] perms = getPackageManager().getPackageInfo(getPackageName(), 4096).requestedPermissions;
-                if (perms != null) requestPermissions(perms, 7);
+                android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+                if (perms != null && !prefs.getBoolean("gp_asked", false)) {
+                  prefs.edit().putBoolean("gp_asked", true).apply();
+                  java.util.List<String> ask = new java.util.ArrayList<>(java.util.Arrays.asList(perms));
+                  ask.remove("android.permission.ACCESS_BACKGROUND_LOCATION");
+                  requestPermissions(ask.toArray(new String[0]), 7);
+                }
               } catch (Exception e) { }
               getBridge().getWebView().setDownloadListener((url, agent, disposition, mime, length) -> {
                 try {
@@ -508,16 +509,31 @@ jobs:
               "microphone": ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"],
               "location": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"],
               "notifications": ["POST_NOTIFICATIONS"],
-              "storage": ["READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_EXTERNAL_STORAGE"],
+              "storage": ["READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_MEDIA_VISUAL_USER_SELECTED", "READ_EXTERNAL_STORAGE"],
+              "downloads": ["WRITE_EXTERNAL_STORAGE"],
               "contacts": ["READ_CONTACTS"],
-              "bluetooth": ["BLUETOOTH_CONNECT"],
+              "bluetooth": ["BLUETOOTH_CONNECT", "BLUETOOTH_SCAN"],
+              "background_location": ["ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION"],
+              "audio_files": ["READ_MEDIA_AUDIO"],
+              "contacts_write": ["WRITE_CONTACTS"],
+              "calendar": ["READ_CALENDAR", "WRITE_CALENDAR"],
+              "phone_state": ["READ_PHONE_STATE"],
+              "body_sensors": ["BODY_SENSORS"],
+              "activity": ["ACTIVITY_RECOGNITION"],
+              "nearby_wifi": ["NEARBY_WIFI_DEVICES"],
+              "network": ["ACCESS_NETWORK_STATE", "ACCESS_WIFI_STATE"],
+              "nfc": ["NFC"],
+              "wake_lock": ["WAKE_LOCK"],
+              "boot": ["RECEIVE_BOOT_COMPLETED"],
+              "alarms": ["SCHEDULE_EXACT_ALARM"],
               "phone": ["CALL_PHONE"],
               "vibration": ["VIBRATE"],
               "biometrics": ["USE_BIOMETRIC"],
           }
           path = "app/src/main/AndroidManifest.xml"
           text = open(path).read()
-          add = "".join('    <uses-permission android:name="android.permission.%s" />\n' % n
+          cap = {"WRITE_EXTERNAL_STORAGE": ' android:maxSdkVersion="28"'}
+          add = "".join('    <uses-permission android:name="android.permission.%s"%s />\n' % (n, cap.get(n, ""))
                         for k in cfg.get("permissions", []) for n in table.get(k, [])
                         if "android.permission." + n + '"' not in text)
           open(path, "w").write(text.replace("</manifest>", add + "</manifest>"))
@@ -642,9 +658,8 @@ jobs:
           python - <<'PY'
           import json, os
           cfg = json.load(open(os.path.join(os.environ["GITHUB_WORKSPACE"], "app.config.json"), encoding="utf-8"))
-          on = cfg.get("permissions", [])
-          kinds = {"camera": "CAMERA", "microphone": "MICROPHONE", "location": "GEOLOCATION",
-                   "notifications": "NOTIFICATIONS", "storage": "FILE_READ_WRITE"}
+          on = cfg.get("windows_permissions", cfg.get("permissions", []))
+          kinds = {"camera": "CAMERA", "microphone": "MICROPHONE", "location": "GEOLOCATION", "notifications": "NOTIFICATIONS", "storage": "FILE_READ_WRITE", "clipboard": "CLIPBOARD_READ", "sensors": "OTHER_SENSORS", "downloads": "MULTIPLE_AUTOMATIC_DOWNLOADS", "autoplay": "AUTOPLAY", "fonts": "LOCAL_FONTS", "midi": "MIDI_SYSTEM_EXCLUSIVE_MESSAGES", "windows": "WINDOW_MANAGEMENT"}
           arms = "".join("                    COREWEBVIEW2_PERMISSION_KIND_%s => %s,\n" % (v, "true" if k in on else "false")
                          for k, v in kinds.items())
           hook = """tauri::Builder::default()

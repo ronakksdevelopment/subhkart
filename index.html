@@ -1334,6 +1334,17 @@ h2,h3,.product-name,.product-price{font-weight:800}
 .ui-ico{stroke-width:2.5}
 #mapLocateBtn svg{stroke-width:2.5}
 </style>
+<style id="fixes">
+#clearCartBtn:disabled{opacity:.35;cursor:not-allowed;pointer-events:none}
+.addr-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.addr-grid input{width:100%;min-width:0;height:48px;margin:0;padding:0 12px;border:1px solid #EADFBE;border-radius:12px;background:#fff;color:#21272F;font:inherit;font-size:16px}
+.addr-grid .wide{grid-column:1/-1}
+.addr-grid input:focus-visible{outline:2px solid #21272F;outline-offset:1px}
+.locating>i,#mapPicker #mapLocateBtn.locating>svg{display:none}
+.locating::before{content:"";width:18px;height:18px;flex:none;display:inline-block;vertical-align:middle;margin-right:6px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
+#mapLocateBtn.locating::before{margin:0}
+.use-location-btn.locating{pointer-events:none}
+</style>
 </head>
 <body>
 
@@ -1460,7 +1471,7 @@ h2,h3,.product-name,.product-price{font-weight:800}
     <header class="subbar">
       <button class="icon-btn back-btn" data-back="screen-home"><i class="fa-solid fa-arrow-left"></i></button>
       <h2>Your Cart</h2>
-      <button class="icon-btn danger" id="clearCartBtn" aria-label="Clear cart"><i class="fa-solid fa-trash"></i></button>
+      <button class="icon-btn danger" id="clearCartBtn" aria-label="Clear cart" disabled><i class="fa-solid fa-trash"></i></button>
     </header>
 
     <div id="cartEmptyState" class="cart-empty hidden">
@@ -1534,7 +1545,14 @@ h2,h3,.product-name,.product-price{font-weight:800}
         <label>Phone Number *</label>
         <input type="tel" id="custPhone" placeholder="10-digit mobile number" required maxlength="10">
         <label>Delivery Address *</label>
-        <textarea id="custAddress" placeholder="House no, street, landmark, area..." rows="2" required></textarea>
+        <textarea id="custAddress" placeholder="House / flat no, street" rows="2" autocomplete="street-address" required></textarea>
+        <div class="addr-grid">
+          <input type="text" id="custLandmark" class="wide" placeholder="Landmark (optional)" aria-label="Landmark">
+          <input type="text" id="custArea" class="wide" placeholder="Area / locality *" aria-label="Area or locality">
+          <input type="text" id="custCity" placeholder="City / town *" aria-label="City or town">
+          <input type="text" id="custPin" placeholder="Pincode *" aria-label="Pincode" inputmode="numeric" maxlength="6">
+          <input type="text" id="custState" class="wide" placeholder="State *" aria-label="State">
+        </div>
         <div class="loc-btn-row">
           <button type="button" class="use-location-btn" id="useMyLocationBtn">
             <i class="fa-solid fa-location-crosshairs"></i> Current location
@@ -1543,13 +1561,11 @@ h2,h3,.product-name,.product-price{font-weight:800}
             <i class="fa-solid fa-map-location-dot"></i> Pick on map
           </button>
         </div>
-        <label>Coordinates (auto-filled, editable)</label>
+        <label>Map pin (helps the rider find you)</label>
         <div class="coord-row-grid">
           <input type="text" id="custLat" placeholder="Latitude">
           <input type="text" id="custLng" placeholder="Longitude">
         </div>
-        <label>City / Pincode</label>
-        <input type="text" id="custCity" placeholder="City and pincode" value="">
         <label>Preferred Delivery Date &amp; Time</label>
         <input type="text" id="custDateTime" placeholder="E.g. 6 Sept, Evening 5-7 PM">
       </div>
@@ -2411,6 +2427,8 @@ const OFFERS = [
     const emptyState = document.getElementById("cartEmptyState");
     const content = document.getElementById("cartContent");
 
+    document.getElementById("clearCartBtn").disabled = cart.length === 0;
+
     // remove old checkout bar if present
     const oldBar = document.getElementById("cartCheckoutBar");
     if (oldBar && cart.length === 0) slideOutBar(oldBar);
@@ -2644,10 +2662,8 @@ const OFFERS = [
       "Payment method: " + selectedPayMethod +
       (codFee > 0 ? ` (includes distance-based COD charge)` : "");
 
-    // prefill location if saved
-    if (deliveryLocation && !document.getElementById("custAddress").value) {
-      document.getElementById("custAddress").value = deliveryLocation;
-    }
+    // prefill saved address
+    fillAddress(JSON.parse(store.getItem("sk_parts") || "null"));
     if (deliveryCoords) {
       const latEl = document.getElementById("custLat");
       const lngEl = document.getElementById("custLng");
@@ -2670,7 +2686,7 @@ const OFFERS = [
     const name = document.getElementById("custName").value.trim();
     const phone = document.getElementById("custPhone").value.trim();
     const address = document.getElementById("custAddress").value.trim();
-    const city = document.getElementById("custCity").value.trim();
+    const [landmark, area, city, state, pin] = ["custLandmark", "custArea", "custCity", "custState", "custPin"].map((id) => document.getElementById(id).value.trim());
     const dateTime = document.getElementById("custDateTime").value.trim();
     const note = document.getElementById("orderNote") ? document.getElementById("orderNote").value.trim() : "";
 
@@ -2684,6 +2700,12 @@ const OFFERS = [
     if (!/^(91)?[6-9]\d{9}$/.test(phone.replace(/\D/g, ""))) {
       showToast("Please enter a valid phone number");
       document.getElementById("custPhone").focus();
+      return;
+    }
+    const missing = [["custArea", area], ["custCity", city], ["custState", state], ["custPin", /^[1-9]\d{5}$/.test(pin)]].find((f) => !f[1]);
+    if (missing) {
+      showToast(missing[0] === "custPin" ? "Enter a 6-digit pincode" : "Please complete your address");
+      document.getElementById(missing[0]).focus();
       return;
     }
 
@@ -2715,7 +2737,8 @@ const OFFERS = [
     msg += `\nName: ${name}`;
     msg += `\nPhone: ${phone}`;
     msg += `\nAddress: ${address}`;
-    if (city) msg += `\nCity/Pincode: ${city}`;
+    if (landmark) msg += `\nLandmark: ${landmark}`;
+    msg += `\nArea: ${area}\nCity: ${city}\nState: ${state} - ${pin}`;
     if (dateTime) msg += `\nPreferred Delivery: ${dateTime}`;
     const latInput = parseFloat(document.getElementById("custLat")?.value);
     const lngInput = parseFloat(document.getElementById("custLng")?.value);
@@ -2801,28 +2824,46 @@ const OFFERS = [
   function primaryDeliveryLat() { return deliveryCoords ? deliveryCoords.lat : STORE_LAT; }
   function primaryDeliveryLng() { return deliveryCoords ? deliveryCoords.lng : STORE_LNG; }
 
+  const geoCache = {};
+  const geoKey = (lat, lng) => (+lat).toFixed(5) + "," + (+lng).toFixed(5);
   async function reverseGeocode(lat, lng) {
     try {
       const res = await fetch(
-        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=16&addressdetails=1`,
+        `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
         { headers: { Accept: "application/json" } }
       );
       if (!res.ok) throw new Error("geocode failed");
       const data = await res.json();
-      if (data && data.display_name) {
-        // Trim to a short, readable form: area + city
-        const a = data.address || {};
-        const parts = [
-          a.suburb || a.neighbourhood || a.road,
-          a.city || a.town || a.village || a.county,
-          a.state,
-        ].filter(Boolean);
-        return parts.length ? parts.join(", ") : data.display_name;
-      }
+      const a = data.address || {};
+      const uniq = (list) => [...new Set(list.filter(Boolean))].join(", ");
+      const parts = {
+        street: uniq([a.house_number, a.road]),
+        landmark: data.name && data.name !== a.road ? data.name : (a.amenity || ""),
+        area: uniq([a.neighbourhood, a.suburb || a.hamlet]),
+        city: a.city || a.town || a.village || a.municipality || a.county || a.state_district || "",
+        state: a.state || "",
+        pin: (a.postcode || "").replace(/\s/g, ""),
+      };
+      geoCache[geoKey(lat, lng)] = parts;
+      const full = uniq([parts.landmark, parts.street, parts.area, parts.city, parts.state]) + (parts.pin ? " - " + parts.pin : "");
+      if (full) return full;
     } catch (e) {
-      /* offline or blocked, fall through to coordinate label */
+      /* offline or blocked */
     }
-    return `Near ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+    return "Pinned location (please type address)";
+  }
+
+  // Fill checkout fields from a geocoded pin. Typed values are never overwritten.
+  function fillAddress(parts) {
+    if (!parts) return;
+    const map = { custAddress: parts.street, custLandmark: parts.landmark, custArea: parts.area, custCity: parts.city, custState: parts.state, custPin: parts.pin };
+    Object.entries(map).forEach(([id, v]) => {
+      const el = document.getElementById(id);
+      if (!el || (el.value.trim() && el.dataset.auto !== el.value)) return;
+      el.value = v || "";
+      el.dataset.auto = el.value;
+    });
+    store.setItem("sk_parts", JSON.stringify(parts));
   }
 
   function applyDetectedLocation(label, lat, lng) {
@@ -2834,8 +2875,7 @@ const OFFERS = [
       (label.length > 22 ? label.slice(0, 22) + "..." : label) + ' <i class="fa-solid fa-chevron-down"></i>';
     const input = document.getElementById("locationInput");
     if (input) input.value = label;
-    const addrField = document.getElementById("custAddress");
-    if (addrField && !addrField.value.trim()) addrField.value = label;
+    fillAddress(geoCache[geoKey(lat, lng)]);
     const custLatEl = document.getElementById("custLat");
     const custLngEl = document.getElementById("custLng");
     if (custLatEl) custLatEl.value = lat.toFixed(6);
@@ -2854,7 +2894,7 @@ const OFFERS = [
     store.setItem("sk_coords", JSON.stringify(deliveryCoords));
     document.getElementById("currentLocation").innerHTML =
       (label.length > 22 ? label.slice(0, 22) + "..." : label) + ' <i class="fa-solid fa-chevron-down"></i>';
-    if (addrEl) addrEl.value = label;
+    fillAddress(geoCache[geoKey(lat, lng)]);
     showToast("Location updated: " + label);
   }
 
@@ -2864,7 +2904,12 @@ const OFFERS = [
     const mapAddressPreview = document.getElementById("mapAddressPreview");
     const mapLatInput = document.getElementById("mapLatInput");
     const mapLngInput = document.getElementById("mapLngInput");
-    let map = null, pinLat = STORE_LAT, pinLng = STORE_LNG, moveTimer = null;
+    let map = null, pinLat = STORE_LAT, pinLng = STORE_LNG, moveTimer = null, typing = false;
+    [mapLatInput, mapLngInput].forEach((el) => {
+      el.inputMode = "text";
+      el.addEventListener("input", () => { typing = true; });
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("mapCoordsGo").click(); });
+    });
 
     function ensureMap() {
       if (map) return;
@@ -2876,9 +2921,11 @@ const OFFERS = [
       map.on("move", () => {
         const c = map.getCenter();
         pinLat = c.lat; pinLng = c.lng;
+        if (typing) return; // keyboard resize must not overwrite typed coords
         mapLatInput.value = pinLat.toFixed(6);
         mapLngInput.value = pinLng.toFixed(6);
       });
+      map.on("dragstart zoomstart", () => { typing = false; });
       map.on("movestart", () => mapPicker.classList.add("moving"));
       map.on("moveend", () => {
         mapPicker.classList.remove("moving");
@@ -2917,6 +2964,7 @@ const OFFERS = [
     document.getElementById("mapPickerClose").addEventListener("click", closeMapPicker);
 
     document.getElementById("mapLocateBtn").addEventListener("click", () => {
+      typing = false;
       runAutoLocate(document.getElementById("mapLocateBtn"), null, (label) => {
         if (deliveryCoords) {
           pinLat = deliveryCoords.lat; pinLng = deliveryCoords.lng;
@@ -2929,10 +2977,17 @@ const OFFERS = [
     });
 
     document.getElementById("mapCoordsGo").addEventListener("click", () => {
-      const lat = parseFloat(mapLatInput.value), lng = parseFloat(mapLngInput.value);
-      if (isNaN(lat) || isNaN(lng)) { showToast("Enter valid coordinates"); return; }
+      // accepts separate fields, or "lat, lng" pasted into either one
+      const both = [mapLatInput.value, mapLngInput.value].find((v) => /\d\s*[, ]\s*-?\d/.test(v.trim()));
+      const [lat, lng] = (both ? both.trim().split(/[,\s]+/) : [mapLatInput.value, mapLngInput.value]).map(Number.parseFloat);
+      if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) { showToast("Enter valid coordinates"); return; }
+      typing = false;
+      document.activeElement.blur();
       pinLat = lat; pinLng = lng;
-      map.setView([pinLat, pinLng], 16);
+      map.invalidateSize();
+      map.setView([lat, lng], 17);
+      mapLatInput.value = lat.toFixed(6);
+      mapLngInput.value = lng.toFixed(6);
     });
 
     document.getElementById("mapSearchBtn").addEventListener("click", doMapSearch);
@@ -2986,7 +3041,11 @@ const OFFERS = [
   // browser/OS location prompt, so the first thing the user sees is our UI.
   const geoPermBackdrop = document.getElementById("geoPermBackdrop");
   const geoPermSheet = document.getElementById("geoPermSheet");
-  let geoPermAsked = false;
+  let geoPermAsked = store.getItem("sk_geo_ok") === "1";
+  if (navigator.permissions) navigator.permissions.query({ name: "geolocation" }).then((s) => {
+    const sync = () => { if (s.state === "granted") geoPermAsked = true; };
+    sync(); s.onchange = sync;
+  }).catch(() => {});
 
   function showGeoPermSheet(proceed, reopen) {
     geoPermBackdrop.classList.add("open");
@@ -3001,7 +3060,7 @@ const OFFERS = [
       denyBtn.removeEventListener("click", onDeny);
       closeBtn.removeEventListener("click", onDeny);
     }
-    function onAllow() { close(); geoPermAsked = true; proceed(); }
+    function onAllow() { close(); geoPermAsked = true; store.setItem("sk_geo_ok", "1"); if (reopen) reopen(); proceed(); }
     function onDeny() { close(); if (reopen) reopen(); }
     allowBtn.addEventListener("click", onAllow);
     denyBtn.addEventListener("click", onDeny);
@@ -3016,6 +3075,9 @@ const OFFERS = [
     // If another sheet (e.g. the Delivery Location sheet) is open behind this
     // button, close it first so only one sheet/popup is ever visible at a
     // time, and remember it so we can bring it back if the user says no.
+    if (btn.classList.contains("locating")) return;
+    const start = () => startAutoLocate(btn, labelEl, onDone);
+    if (geoPermAsked) { start(); return; }
     let reopenSheet = null, reopenBackdrop = null;
     document.querySelectorAll(".sheet.open").forEach((s) => {
       if (s !== geoPermSheet) { reopenSheet = s; s.classList.remove("open"); }
@@ -3027,8 +3089,7 @@ const OFFERS = [
       if (reopenSheet) reopenSheet.classList.add("open");
       if (reopenBackdrop) reopenBackdrop.classList.add("open");
     };
-    const start = () => startAutoLocate(btn, labelEl, onDone);
-    if (geoPermAsked) { start(); } else { showGeoPermSheet(start, reopen); }
+    showGeoPermSheet(start, reopen);
   }
 
   function startAutoLocate(btn, labelEl, onDone) {
@@ -3046,15 +3107,12 @@ const OFFERS = [
         if (labelEl) labelEl.textContent = "Location detected!";
         showToast("Location updated: " + label);
         if (onDone) onDone(label);
-        setTimeout(() => {
-          btn.classList.remove("success");
-          if (labelEl) labelEl.textContent = btn.dataset.defaultLabel || "Auto-detect my location";
-        }, 2200);
       },
       (err) => {
         btn.classList.remove("locating");
         if (labelEl) labelEl.textContent = btn.dataset.defaultLabel || "Auto-detect my location";
         if (err.code === err.PERMISSION_DENIED) {
+          geoPermAsked = false; store.setItem("sk_geo_ok", "0");
           showToast("Please allow location access to auto-detect");
         } else {
           showToast("Couldn't detect location, try entering it manually");
@@ -3075,13 +3133,10 @@ const OFFERS = [
   if (useMyLocationBtn) {
     useMyLocationBtn.dataset.defaultLabel = useMyLocationBtn.innerHTML;
     useMyLocationBtn.addEventListener("click", () => {
+      if (!useMyLocationBtn.classList.contains("locating")) useMyLocationBtn.innerHTML = useMyLocationBtn.dataset.defaultLabel;
       runAutoLocate(useMyLocationBtn, null, (label) => {
-        document.getElementById("custAddress").value = label;
         useMyLocationBtn.innerHTML = '<i class="fa-solid fa-check"></i> Location applied';
         renderSummaryScreen();
-        setTimeout(() => {
-          useMyLocationBtn.innerHTML = useMyLocationBtn.dataset.defaultLabel;
-        }, 2200);
       });
     });
   }

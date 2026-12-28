@@ -1336,14 +1336,15 @@ h2,h3,.product-name,.product-price{font-weight:800}
 </style>
 <style id="fixes">
 #clearCartBtn:disabled{opacity:.35;cursor:not-allowed;pointer-events:none}
-.addr-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
-.addr-grid input{width:100%;min-width:0;height:48px;margin:0;padding:0 12px;border:1px solid #EADFBE;border-radius:12px;background:#fff;color:#21272F;font:inherit;font-size:16px}
-.addr-grid .wide{grid-column:1/-1}
-.addr-grid input:focus-visible{outline:2px solid #21272F;outline-offset:1px}
-.locating>i,#mapPicker #mapLocateBtn.locating>svg{display:none}
-.locating::before{content:"";width:18px;height:18px;flex:none;display:inline-block;vertical-align:middle;margin-right:6px;border:3px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .8s linear infinite}
-#mapLocateBtn.locating::before{margin:0}
+.locating i{display:inline-block;animation:spin 1s linear infinite}
 .use-location-btn.locating{pointer-events:none}
+</style>
+<style id="checkout-polish">
+#custAddress{text-overflow:ellipsis;font-size:14px;margin-bottom:10px}
+#custAddress,#custLat,#custLng{width:100%;min-width:0;height:48px;padding:0 12px;border-radius:12px}
+.loc-btn-row .use-location-btn{display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+#custAddress:focus-visible,#custLat:focus-visible,#custLng:focus-visible{outline:2px solid #21272F;outline-offset:1px}
+@media (prefers-reduced-motion:reduce){.locating i{animation-duration:2s}}
 </style>
 </head>
 <body>
@@ -1545,14 +1546,7 @@ h2,h3,.product-name,.product-price{font-weight:800}
         <label>Phone Number *</label>
         <input type="tel" id="custPhone" placeholder="10-digit mobile number" required maxlength="10">
         <label>Delivery Address *</label>
-        <textarea id="custAddress" placeholder="House / flat no, street" rows="2" autocomplete="street-address" required></textarea>
-        <div class="addr-grid">
-          <input type="text" id="custLandmark" class="wide" placeholder="Landmark (optional)" aria-label="Landmark">
-          <input type="text" id="custArea" class="wide" placeholder="Area / locality *" aria-label="Area or locality">
-          <input type="text" id="custCity" placeholder="City / town *" aria-label="City or town">
-          <input type="text" id="custPin" placeholder="Pincode *" aria-label="Pincode" inputmode="numeric" maxlength="6">
-          <input type="text" id="custState" class="wide" placeholder="State *" aria-label="State">
-        </div>
+        <input type="text" id="custAddress" placeholder="House no, landmark, area, city - pincode" autocomplete="street-address" enterkeyhint="done" required>
         <div class="loc-btn-row">
           <button type="button" class="use-location-btn" id="useMyLocationBtn">
             <i class="fa-solid fa-location-crosshairs"></i> Current location
@@ -1717,7 +1711,7 @@ h2,h3,.product-name,.product-price{font-weight:800}
   <div id="mapWrap">
     <div id="mapCanvas"></div>
     <div class="map-pin" aria-hidden="true"><svg width="40" height="52" viewBox="0 0 24 32"><path d="M12 1C5.9 1 1 5.900 1 12c0 8 11 19 11 19s11-11 11-19C23 5.900 18.100 1 12 1z" fill="#E5533D" stroke="#fff" stroke-width="1.5"/><circle cx="12" cy="12" r="4" fill="#fff"/></svg></div>
-    <button type="button" class="map-locate-btn" id="mapLocateBtn" aria-label="Get my location"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.500" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></svg></button>
+    <button type="button" class="map-locate-btn" id="mapLocateBtn" aria-label="Get my location"><i class="fa-solid fa-location-crosshairs" aria-hidden="true"></i></button>
   </div>
   <div class="map-picker-bottom">
     <p id="mapAddressPreview">Move the map to set your delivery pin</p>
@@ -2686,7 +2680,6 @@ const OFFERS = [
     const name = document.getElementById("custName").value.trim();
     const phone = document.getElementById("custPhone").value.trim();
     const address = document.getElementById("custAddress").value.trim();
-    const [landmark, area, city, state, pin] = ["custLandmark", "custArea", "custCity", "custState", "custPin"].map((id) => document.getElementById(id).value.trim());
     const dateTime = document.getElementById("custDateTime").value.trim();
     const note = document.getElementById("orderNote") ? document.getElementById("orderNote").value.trim() : "";
 
@@ -2700,12 +2693,6 @@ const OFFERS = [
     if (!/^(91)?[6-9]\d{9}$/.test(phone.replace(/\D/g, ""))) {
       showToast("Please enter a valid phone number");
       document.getElementById("custPhone").focus();
-      return;
-    }
-    const missing = [["custArea", area], ["custCity", city], ["custState", state], ["custPin", /^[1-9]\d{5}$/.test(pin)]].find((f) => !f[1]);
-    if (missing) {
-      showToast(missing[0] === "custPin" ? "Enter a 6-digit pincode" : "Please complete your address");
-      document.getElementById(missing[0]).focus();
       return;
     }
 
@@ -2737,8 +2724,6 @@ const OFFERS = [
     msg += `\nName: ${name}`;
     msg += `\nPhone: ${phone}`;
     msg += `\nAddress: ${address}`;
-    if (landmark) msg += `\nLandmark: ${landmark}`;
-    msg += `\nArea: ${area}\nCity: ${city}\nState: ${state} - ${pin}`;
     if (dateTime) msg += `\nPreferred Delivery: ${dateTime}`;
     const latInput = parseFloat(document.getElementById("custLat")?.value);
     const lngInput = parseFloat(document.getElementById("custLng")?.value);
@@ -2841,11 +2826,12 @@ const OFFERS = [
         landmark: data.name && data.name !== a.road ? data.name : (a.amenity || ""),
         area: uniq([a.neighbourhood, a.suburb || a.hamlet]),
         city: a.city || a.town || a.village || a.municipality || a.county || a.state_district || "",
+        district: a.state_district || a.county || "",
         state: a.state || "",
         pin: (a.postcode || "").replace(/\s/g, ""),
       };
       geoCache[geoKey(lat, lng)] = parts;
-      const full = uniq([parts.landmark, parts.street, parts.area, parts.city, parts.state]) + (parts.pin ? " - " + parts.pin : "");
+      const full = shortAddress(parts);
       if (full) return full;
     } catch (e) {
       /* offline or blocked */
@@ -2853,16 +2839,17 @@ const OFFERS = [
     return "Pinned location (please type address)";
   }
 
-  // Fill checkout fields from a geocoded pin. Typed values are never overwritten.
+  // Write the pin's full address into the checkout boxes. Typed text is never overwritten.
+  function shortAddress(p) {
+    const list = [p.street || p.landmark, p.area && p.area.split(", ").pop(), p.city, p.state];
+    const text = [...new Set(list.filter(Boolean))].join(", ");
+    return text && text + (p.pin ? " - " + p.pin : "");
+  }
   function fillAddress(parts) {
     if (!parts) return;
-    const map = { custAddress: parts.street, custLandmark: parts.landmark, custArea: parts.area, custCity: parts.city, custState: parts.state, custPin: parts.pin };
-    Object.entries(map).forEach(([id, v]) => {
-      const el = document.getElementById(id);
-      if (!el || (el.value.trim() && el.dataset.auto !== el.value)) return;
-      el.value = v || "";
-      el.dataset.auto = el.value;
-    });
+    const el = document.getElementById("custAddress");
+    const full = shortAddress(parts);
+    if (el && full && (!el.value.trim() || el.dataset.auto === el.value)) el.value = el.dataset.auto = full;
     store.setItem("sk_parts", JSON.stringify(parts));
   }
 
@@ -2931,7 +2918,7 @@ const OFFERS = [
         mapPicker.classList.remove("moving");
         clearTimeout(moveTimer);
         moveTimer = setTimeout(async () => {
-          mapAddressPreview.textContent = "Locating address...";
+          mapAddressPreview.textContent = "Updating...";
           const label = await reverseGeocode(pinLat, pinLng);
           mapAddressPreview.textContent = label;
         }, 350);
@@ -2948,7 +2935,7 @@ const OFFERS = [
         map.setView([pinLat, pinLng], 16);
         mapLatInput.value = pinLat.toFixed(6);
         mapLngInput.value = pinLng.toFixed(6);
-        mapAddressPreview.textContent = "Locating address...";
+        mapAddressPreview.textContent = "Updating...";
         reverseGeocode(pinLat, pinLng).then((label) => { mapAddressPreview.textContent = label; });
       }, 80);
     }
@@ -3014,7 +3001,7 @@ const OFFERS = [
     }
 
     document.getElementById("mapConfirmBtn").addEventListener("click", async () => {
-      mapAddressPreview.textContent = "Saving location...";
+      mapAddressPreview.textContent = "Updating...";
       const label = await reverseGeocode(pinLat, pinLng);
       applyDetectedLocation(label, pinLat, pinLng);
       closeMapPicker();
@@ -3095,7 +3082,9 @@ const OFFERS = [
   function startAutoLocate(btn, labelEl, onDone) {
     btn.classList.add("locating");
     btn.classList.remove("success");
-    if (labelEl) labelEl.textContent = "Detecting your location...";
+    if (btn.id === "useMyLocationBtn") btn.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i> Updating...';
+    if (btn.id === "mapLocateBtn") document.getElementById("mapAddressPreview").textContent = "Updating...";
+    if (labelEl) labelEl.textContent = "Updating...";
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
@@ -3110,6 +3099,8 @@ const OFFERS = [
       },
       (err) => {
         btn.classList.remove("locating");
+        if (btn.id === "useMyLocationBtn") btn.innerHTML = btn.dataset.defaultLabel;
+        if (btn.id === "mapLocateBtn") document.getElementById("mapAddressPreview").textContent = "Move the map to set your delivery pin";
         if (labelEl) labelEl.textContent = btn.dataset.defaultLabel || "Auto-detect my location";
         if (err.code === err.PERMISSION_DENIED) {
           geoPermAsked = false; store.setItem("sk_geo_ok", "0");
@@ -3118,7 +3109,7 @@ const OFFERS = [
           showToast("Couldn't detect location, try entering it manually");
         }
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   }
 

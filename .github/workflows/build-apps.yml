@@ -107,7 +107,12 @@ jobs:
           SP = 2732
           splash = Image.new("RGBA", (SP, SP), sbg)
           ic = int(SP * 0.26)
-          splash.paste(img.resize((ic, ic), Image.LANCZOS), ((SP - ic) // 2, (SP - ic) // 2))
+          logo = cfg.get("splash_logo") is not False
+          mark = Image.new("RGBA", (1152, 1152), (0, 0, 0, 0))
+          if logo:
+              splash.alpha_composite(img.resize((ic, ic), Image.LANCZOS), ((SP - ic) // 2, (SP - ic) // 2))
+              mark.alpha_composite(img.resize((512, 512), Image.LANCZOS), (320, 320))
+          mark.save("out/gp-icon.png")
           splash.save("out/splash.png")
           splash.save("out/splash-dark.png")
           PY
@@ -209,6 +214,7 @@ jobs:
           public class MainActivity extends BridgeActivity {
             @Override
             public void onCreate(Bundle state) {
+              androidx.core.splashscreen.SplashScreen.installSplashScreen(this);
               super.onCreate(state);
               getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
                 @Override
@@ -217,6 +223,22 @@ jobs:
                   else moveTaskToBack(true);
                 }
               });
+              final android.widget.ImageView cover = new android.widget.ImageView(this);
+              cover.setBackgroundResource(R.color.gp_splash);
+              cover.setImageResource(R.drawable.gp_splash_icon);
+              cover.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+              addContentView(cover, new android.view.ViewGroup.LayoutParams(-1, -1));
+              final long start = System.currentTimeMillis();
+              cover.postDelayed(new Runnable() {
+                public void run() {
+                  if (getBridge().getWebView().getProgress() < 100 && System.currentTimeMillis() - start < 10000) cover.postDelayed(this, 150);
+                  else ((android.view.ViewGroup) cover.getParent()).removeView(cover);
+                }
+              }, 700);
+              try {
+                String[] perms = getPackageManager().getPackageInfo(getPackageName(), 4096).requestedPermissions;
+                if (perms != null) requestPermissions(perms, 7);
+              } catch (Exception e) { }
               getBridge().getWebView().setDownloadListener((url, agent, disposition, mime, length) -> {
                 try {
                   String name = URLUtil.guessFileName(url, disposition, mime);
@@ -459,6 +481,47 @@ jobs:
           done
           sed -i -E "s/versionCode [0-9]+/versionCode ${GITHUB_RUN_NUMBER}/; s/versionName \"[^\"]*\"/versionName \"${VERSION}\"/" android/app/build.gradle
           npx cap sync android
+      - name: Splash logo and permissions
+        working-directory: work-apk/android
+        run: |
+          python3 - <<'PY'
+          import json, os, re, shutil
+          cfg = json.load(open(os.path.join(os.environ["GITHUB_WORKSPACE"], "app.config.json")))
+          res = "app/src/main/res"
+          color = cfg.get("splash_color") or ""
+          if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+              color = "#000000"
+          os.makedirs(res + "/drawable-nodpi", exist_ok=True)
+          shutil.copy("../../icon-set/gp-icon.png", res + "/drawable-nodpi/gp_splash_icon.png")
+          open(res + "/values/gp_splash.xml", "w").write('<resources><color name="gp_splash">%s</color></resources>' % color)
+          path = res + "/values/styles.xml"
+          style = """<style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+                  <item name="windowSplashScreenBackground">@color/gp_splash</item>
+                  <item name="windowSplashScreenAnimatedIcon">@drawable/gp_splash_icon</item>
+                  <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+              </style>"""
+          text, n = re.subn(r'<style name="AppTheme.NoActionBarLaunch".*?</style>', lambda m: style, open(path).read(), flags=re.S)
+          assert n == 1, "launch theme not found"
+          open(path, "w").write(text)
+          table = {
+              "camera": ["CAMERA"],
+              "microphone": ["RECORD_AUDIO", "MODIFY_AUDIO_SETTINGS"],
+              "location": ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"],
+              "notifications": ["POST_NOTIFICATIONS"],
+              "storage": ["READ_MEDIA_IMAGES", "READ_MEDIA_VIDEO", "READ_EXTERNAL_STORAGE"],
+              "contacts": ["READ_CONTACTS"],
+              "bluetooth": ["BLUETOOTH_CONNECT"],
+              "phone": ["CALL_PHONE"],
+              "vibration": ["VIBRATE"],
+              "biometrics": ["USE_BIOMETRIC"],
+          }
+          path = "app/src/main/AndroidManifest.xml"
+          text = open(path).read()
+          add = "".join('    <uses-permission android:name="android.permission.%s" />\n' % n
+                        for k in cfg.get("permissions", []) for n in table.get(k, [])
+                        if "android.permission." + n + '"' not in text)
+          open(path, "w").write(text.replace("</manifest>", add + "</manifest>"))
+          PY
       - name: Build APK
         working-directory: work-apk/android
         env:
@@ -566,13 +629,51 @@ jobs:
             };
             fs.writeFileSync("tauri.conf.json", JSON.stringify(conf, null, 2));
           '
-          printf '[package]\nname = "app"\nversion = "%s"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2" }\n\n[dependencies]\ntauri = { version = "2" }\n' "$VERSION" > Cargo.toml
+          printf '[package]\nname = "app"\nversion = "%s"\nedition = "2021"\n\n[build-dependencies]\ntauri-build = { version = "2" }\n\n[dependencies]\ntauri = { version = "~2.13" }\n' "$VERSION" > Cargo.toml
           printf 'fn main() { tauri_build::build() }\n' > build.rs
           printf '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]\n\nfn main() {\n    tauri::Builder::default()\n        .run(tauri::generate_context!())\n        .expect("error while running tauri application");\n}\n' > src/main.rs
           if [ "$(jq -r '.exe_maximized != false' "$GITHUB_WORKSPACE/app.config.json")" = "true" ]; then
             sed -i 's/tauri::Builder::default()/&\n        .setup(|app| { use tauri::Manager; if let Some(w) = app.get_webview_window("main") { std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(300)); let _ = w.maximize(); }); } Ok(()) })/' src/main.rs
           fi
           tauri icon "$GITHUB_WORKSPACE/icon-set/icon.png"
+      - name: Apply Windows permissions
+        working-directory: work-exe/src-tauri
+        run: |
+          python - <<'PY'
+          import json, os
+          cfg = json.load(open(os.path.join(os.environ["GITHUB_WORKSPACE"], "app.config.json"), encoding="utf-8"))
+          on = cfg.get("permissions", [])
+          kinds = {"camera": "CAMERA", "microphone": "MICROPHONE", "location": "GEOLOCATION",
+                   "notifications": "NOTIFICATIONS", "storage": "FILE_READ_WRITE"}
+          arms = "".join("                    COREWEBVIEW2_PERMISSION_KIND_%s => %s,\n" % (v, "true" if k in on else "false")
+                         for k, v in kinds.items())
+          hook = """tauri::Builder::default()
+                  .on_page_load(|webview, _| {
+                      static ONCE: std::sync::Once = std::sync::Once::new();
+                      ONCE.call_once(|| {
+                          let _ = webview.with_webview(|wv| unsafe {
+                              use webview2_com::{Microsoft::Web::WebView2::Win32::*, PermissionRequestedEventHandler};
+                              let Ok(core) = wv.controller().CoreWebView2() else { return };
+                              let handler = PermissionRequestedEventHandler::create(Box::new(|_, args| {
+                                  let Some(args) = args else { return Ok(()) };
+                                  let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                                  args.PermissionKind(&mut kind)?;
+                                  let allow = match kind {
+          __ARMS__                    _ => return Ok(()),
+                                  };
+                                  args.SetState(if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY })?;
+                                  Ok(())
+                              }));
+                              let mut token = Default::default();
+                              let _ = core.add_PermissionRequested(&handler, &mut token);
+                          });
+                      });
+                  })""".replace("__ARMS__", arms)
+          main = open("src/main.rs").read()
+          assert "tauri::Builder::default()" in main
+          open("src/main.rs", "w").write(main.replace("tauri::Builder::default()", hook, 1))
+          open("Cargo.toml", "a").write("\n[target.'cfg(windows)'.dependencies]\nwebview2-com = \"0.39\"\n")
+          PY
       - name: Build installer
         working-directory: work-exe/src-tauri
         run: |

@@ -1339,12 +1339,32 @@ h2,h3,.product-name,.product-price{font-weight:800}
 .locating i{display:inline-block;animation:spin 1s linear infinite}
 .use-location-btn.locating{pointer-events:none}
 </style>
+<style id="detect-match">
+.use-location-btn.success{background:var(--success);color:#fff}
+.loc-btn-row .auto-locate-btn,.loc-btn-row .use-location-btn{white-space:nowrap}
+.loc-btn-row .auto-locate-btn,.loc-btn-row .use-location-btn{font-size:.82rem;gap:8px}
+.loc-btn-row .auto-locate-btn i,.loc-btn-row .use-location-btn i{font-size:1.05rem}
+</style>
 <style id="checkout-polish">
 #custAddress{text-overflow:ellipsis;font-size:14px;margin-bottom:10px}
 #custAddress,#custLat,#custLng{width:100%;min-width:0;height:48px;padding:0 12px;border-radius:12px}
 .loc-btn-row .use-location-btn{display:flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
 #custAddress:focus-visible,#custLat:focus-visible,#custLng:focus-visible{outline:2px solid #21272F;outline-offset:1px}
 @media (prefers-reduced-motion:reduce){.locating i{animation-duration:2s}}
+</style>
+<style id="final-polish">
+.btn-checkout,.auto-locate-btn.btn-checkout{background:#21272F}
+.hero button,.float-cart button:not([aria-label]),#screen-home .btn-primary{border-radius:var(--ctl-r)!important}
+.btn-whatsapp-outline,.btn-whatsapp-outline i{color:#23783B!important;border-color:#23783B}
+button:focus-visible,a:focus-visible{outline:2px solid #21272F!important;outline-offset:2px}
+</style>
+<style id="small-phones">
+.loc-btn-row>button{min-width:0}
+@media (max-width:360px){
+.loc-btn-row{gap:8px}
+.loc-btn-row .auto-locate-btn,.loc-btn-row .use-location-btn{font-size:.72rem;gap:5px;padding-left:4px;padding-right:4px}
+.loc-btn-row .auto-locate-btn i,.loc-btn-row .use-location-btn i{font-size:.9rem}
+}
 </style>
 </head>
 <body>
@@ -1693,7 +1713,7 @@ h2,h3,.product-name,.product-price{font-weight:800}
     </button>
     <button class="auto-locate-btn" id="openMapPickerBtn">
       <i class="fa-solid fa-map-location-dot"></i>
-      <span>Pick on Map</span>
+      <span>Pick on map</span>
     </button>
   </div>
   <div class="loc-divider"><span>or type manually</span></div>
@@ -2882,7 +2902,7 @@ const OFFERS = [
     document.getElementById("currentLocation").innerHTML =
       (label.length > 22 ? label.slice(0, 22) + "..." : label) + ' <i class="fa-solid fa-chevron-down"></i>';
     fillAddress(geoCache[geoKey(lat, lng)]);
-    showToast("Location updated: " + label);
+    showToast("Location detected: " + label);
   }
 
   /* ---------------- FULL-SCREEN MAP PICKER ---------------- */
@@ -2918,7 +2938,7 @@ const OFFERS = [
         mapPicker.classList.remove("moving");
         clearTimeout(moveTimer);
         moveTimer = setTimeout(async () => {
-          mapAddressPreview.textContent = "Updating...";
+          mapAddressPreview.textContent = "Detecting...";
           const label = await reverseGeocode(pinLat, pinLng);
           mapAddressPreview.textContent = label;
         }, 350);
@@ -2935,7 +2955,7 @@ const OFFERS = [
         map.setView([pinLat, pinLng], 16);
         mapLatInput.value = pinLat.toFixed(6);
         mapLngInput.value = pinLng.toFixed(6);
-        mapAddressPreview.textContent = "Updating...";
+        mapAddressPreview.textContent = "Detecting...";
         reverseGeocode(pinLat, pinLng).then((label) => { mapAddressPreview.textContent = label; });
       }, 80);
     }
@@ -3001,7 +3021,7 @@ const OFFERS = [
     }
 
     document.getElementById("mapConfirmBtn").addEventListener("click", async () => {
-      mapAddressPreview.textContent = "Updating...";
+      mapAddressPreview.textContent = "Detecting...";
       const label = await reverseGeocode(pinLat, pinLng);
       applyDetectedLocation(label, pinLat, pinLng);
       closeMapPicker();
@@ -3082,9 +3102,9 @@ const OFFERS = [
   function startAutoLocate(btn, labelEl, onDone) {
     btn.classList.add("locating");
     btn.classList.remove("success");
-    if (btn.id === "useMyLocationBtn") btn.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i> Updating...';
-    if (btn.id === "mapLocateBtn") document.getElementById("mapAddressPreview").textContent = "Updating...";
-    if (labelEl) labelEl.textContent = "Updating...";
+    if (btn.id === "useMyLocationBtn") btn.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i> Detecting...';
+    if (btn.id === "mapLocateBtn") document.getElementById("mapAddressPreview").textContent = "Detecting...";
+    if (labelEl) labelEl.textContent = "Detecting...";
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
@@ -3093,8 +3113,8 @@ const OFFERS = [
         applyDetectedLocation(label, latitude, longitude);
         btn.classList.remove("locating");
         btn.classList.add("success");
-        if (labelEl) labelEl.textContent = "Location detected!";
-        showToast("Location updated: " + label);
+        if (labelEl) labelEl.textContent = "Location detected";
+        showToast("Location detected: " + label);
         if (onDone) onDone(label);
       },
       (err) => {
@@ -3126,7 +3146,7 @@ const OFFERS = [
     useMyLocationBtn.addEventListener("click", () => {
       if (!useMyLocationBtn.classList.contains("locating")) useMyLocationBtn.innerHTML = useMyLocationBtn.dataset.defaultLabel;
       runAutoLocate(useMyLocationBtn, null, (label) => {
-        useMyLocationBtn.innerHTML = '<i class="fa-solid fa-check"></i> Location applied';
+        useMyLocationBtn.innerHTML = '<i class="fa-solid fa-location-crosshairs"></i> Location detected';
         renderSummaryScreen();
       });
     });
